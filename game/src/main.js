@@ -1,4 +1,4 @@
-// main.js — boot, mouse/keyboard input, live hover preview wiring, enemy turn
+// main.js — boot, mouse/keyboard input, hover preview wiring, enemy turn
 // sequencing, sound hooks, and deterministic ?shot= poses for screenshots.
 
 import { cardById } from './cards.js';
@@ -17,20 +17,22 @@ const app = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 const seedParam = Number(params.get('seed'));
 let run = newRun(Number.isFinite(seedParam) && seedParam > 0 ? seedParam : dailySeed());
-run.muted = false;
-run.previewOn = false;
 let busy = false;
 
 function centreHtml() {
   const duel = run.duel;
   if (run.previewOn && duel.player.hand[run.selected]) {
-    return heroFlipHtml(duel.player.hand[run.selected].def, duel.player.hand[run.selected].face);
+    const inst = duel.player.hand[run.selected];
+    return heroFlipHtml(inst.def, inst.face);
   }
   const last = duel.lastPlayed;
   if (last) {
-    return `<div class="last-played"><div class="hero-caption ${last.by === 'player' ? 'you' : 'them'}">${last.by === 'player' ? 'YOU PLAYED' : `${duel.rival.name.toUpperCase()} PLAYED`}${last.bonus ? ` · CHAIN +${last.bonus}` : ''}</div>${heroFlipHtml(last.def, last.face)}</div>`;
+    const who = last.by === 'player' ? 'YOU PLAYED' : `${duel.rival.name.toUpperCase()} PLAYED`;
+    return `<div class="last-played">
+      <div class="hero-caption ${last.by === 'player' ? 'you' : 'them'}">${who}${last.bonus ? ` · CHAIN +${last.bonus}` : ''}</div>
+      ${heroFlipHtml(last.def, last.face)}</div>`;
   }
-  return '<div class="centre-hint">Hover a card —<br>see what they get.<br><b>Then watch it come back.</b> ↩</div>';
+  return '<div class="centre-hint">Hover a card —<br>see what they get.<br>Then watch it come back. ↩</div>';
 }
 
 function draw() {
@@ -44,8 +46,8 @@ function draw() {
   else if (run.screen === 'lose') app.innerHTML = renderEnd(run, false);
 }
 
-// Hover/arrow preview updates banner + centre in place (no full redraw, so
-// the hovered card does not flicker or lose the pointer).
+// Preview updates banner + centre in place, so the hovered card keeps the
+// pointer and does not flicker.
 function showPreview(index) {
   if (run.screen !== 'duel' || busy || run.duel.phase !== 'player') return;
   if (!run.duel.player.hand[index]) return;
@@ -61,7 +63,7 @@ function showPreview(index) {
 }
 
 function soundFor(result) {
-  if (!result || !result.ok) { sfx.denied(); return; }
+  if (!result?.ok) { sfx.denied(); return; }
   const kind = result.eff.kind;
   if (kind === 'dmg') sfx.hit();
   else if (kind === 'shield' || kind === 'thorns') sfx.shield();
@@ -93,8 +95,7 @@ function settleDuel() {
 function playerPlay(index) {
   if (busy || run.screen !== 'duel' || run.duel.phase !== 'player') return;
   run.previewOn = false;
-  const result = playCard(run, 'player', index);
-  soundFor(result);
+  soundFor(playCard(run, 'player', index));
   run.selected = Math.max(0, Math.min(run.selected, run.duel.player.hand.length - 1));
   draw();
   settleDuel();
@@ -125,20 +126,19 @@ function playerEndTurn() {
   setTimeout(step, 650);
 }
 
-function startRun() {
-  const seed = run.seed;
+function freshRun(seed, startNow) {
   run = newRun(seed);
   run.muted = isMuted();
-  run.previewOn = false;
-  startDuel(run);
-  sfx.draw();
+  if (startNow) {
+    startDuel(run);
+    sfx.draw();
+  }
   draw();
 }
 
-function restart() {
-  run = newRun((run.seed * 1103515245 + 12345) % 2147483647);
+function toggleMute() {
+  setMuted(!isMuted());
   run.muted = isMuted();
-  run.previewOn = false;
   draw();
 }
 
@@ -165,15 +165,15 @@ app.addEventListener('click', (event) => {
     return;
   }
   const action = event.target.closest('[data-action]')?.dataset.action;
-  if (action === 'start') startRun();
-  else if (action === 'restart') restart();
+  if (action === 'start') freshRun(run.seed, true);
+  else if (action === 'restart') freshRun((run.seed * 1103515245 + 12345) % 2147483647, false);
   else if (action === 'end') playerEndTurn();
-  else if (action === 'mute') { setMuted(!isMuted()); run.muted = isMuted(); draw(); }
+  else if (action === 'mute') toggleMute();
 });
 
 window.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
-  if (key === 'm') { setMuted(!isMuted()); run.muted = isMuted(); draw(); return; }
+  if (key === 'm') { toggleMute(); return; }
   if (run.screen === 'duel' && (key === 'arrowleft' || key === 'arrowright')) {
     event.preventDefault();
     const n = run.duel.player.hand.length;
@@ -187,9 +187,10 @@ window.addEventListener('keydown', (event) => {
   }
   if (key === ' ' || key === 'enter') {
     event.preventDefault();
-    if (run.screen === 'title') startRun();
-    else if (run.screen === 'win' || run.screen === 'lose') restart();
-    else if (run.screen === 'duel') playerEndTurn();
+    if (run.screen === 'title') freshRun(run.seed, true);
+    else if (run.screen === 'win' || run.screen === 'lose') {
+      freshRun((run.seed * 1103515245 + 12345) % 2147483647, false);
+    } else if (run.screen === 'duel') playerEndTurn();
     return;
   }
   const n = Number(key);
@@ -200,7 +201,7 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
-// ---- deterministic screenshot poses (?shot=table|title|relic|win|lose) ----
+// ---- deterministic screenshot poses (?shot=table|title|win|lose) ----
 const inst = (id, face = 'f') => ({ def: cardById(id), face });
 
 function poseTable() {
@@ -211,8 +212,11 @@ function poseTable() {
   duel.turn = 4;
   duel.chainSuit = 'parcel';
   duel.chain = 2;
-  duel.player.hp = 31; duel.player.shield = 6; duel.player.energy = 3; duel.player.thorns = 4;
-  duel.enemy.hp = 22; duel.enemy.venom = 3; duel.enemy.shield = 0;
+  duel.player.hp = 31;
+  duel.player.shield = 6;
+  duel.player.energy = 3;
+  duel.enemy.hp = 22;
+  duel.enemy.venom = 3;
   duel.player.hand = [
     inst('heavy-parcel'), inst('rubber-stamp'), inst('signed-for'),
     inst('wax-seal'), inst('fragile', 'b'),
@@ -225,28 +229,15 @@ function poseTable() {
   duel.player.tray = [inst('care-package', 'b')];
   run.selected = 0;
   run.previewOn = true;
-  run.log = [
-    '↩ Care Package flips to You: ✚ 7 heal.',
-    '⬤ RETURN STAMP 2/3 — 1 more for a relic.',
-    '👀 Hovering Heavy Parcel: intent updates live.',
-  ];
-}
-
-function poseRelic() {
-  run.stamps = 3;
-  startDuel(run);
-  run.duel.enemy.hp = 0;
-  run.relicOffer = [RELICS[0], RELICS[3], RELICS[4]];
-  run.screen = 'relic';
+  run.log = ['↩ Care Package flips back to you: ✚ 7 heal — stamp earned!'];
 }
 
 function poseEnd(won) {
   run.relics = ['route-atlas', 'padded-envelope'];
-  run.stamps = 1;
-  startDuel(run);
+  run.stamps = won ? 2 : 1;
   run.rivalIdx = won ? 2 : 1;
+  startDuel(run);
   run.wins = won ? 3 : 1;
-  run.duel.rival = { ...run.duel.rival, name: won ? 'The Undeliverable' : 'Postmaster Venn' };
   run.duel.player.hp = won ? 17 : 0;
   run.duel.enemy.hp = won ? 0 : 14;
   run.screen = won ? 'win' : 'lose';
@@ -254,7 +245,13 @@ function poseEnd(won) {
 
 const shot = params.get('shot');
 if (shot === 'table') poseTable();
-else if (shot === 'relic') poseRelic();
 else if (shot === 'win') poseEnd(true);
 else if (shot === 'lose') poseEnd(false);
+else if (shot === 'relic') {
+  run.stamps = 3;
+  startDuel(run);
+  run.duel.enemy.hp = 0;
+  run.relicOffer = [RELICS[0], RELICS[3], RELICS[4]];
+  run.screen = 'relic';
+}
 draw();

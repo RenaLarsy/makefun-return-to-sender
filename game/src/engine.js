@@ -1,10 +1,14 @@
-// engine.js — duel rules: seeded decks, two-faced cards that flip into the
-// other hand, the return tray, route chains, statuses, readable AI intent,
-// RETURN STAMPS (cards flipped back to you bank route seals; 3 seals draft a
-// route relic between rivals), and the 3-rival ladder.
+// engine.js — the duel rules, no rendering here.
+// A played card resolves its face-up effect, then flips into the other
+// side's return tray showing its other face (seals never return). At the
+// start of a turn the tray empties into that side's hand. Same-suit plays
+// chain for bonus damage; cards flipped back to the player stamp seals
+// toward a relic draft. The rival's next play is always face-up intent.
 
 import { CARDS, RIVALS, STARTER_DECK, cardById, effectText } from './cards.js';
 import { STAMPS_PER_RELIC, hasRelic, offerRelics } from './return-stamps-relics.js';
+
+const HAND_MAX = 7;
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -17,12 +21,11 @@ export function mulberry32(seed) {
   };
 }
 
-export function dailySeed() {
+export const dailySeed = () => {
   const d = new Date();
   return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-}
+};
 
-const HAND_MAX = 7;
 export const trayMax = (run, sideKey) =>
   3 + (sideKey === 'player' && hasRelic(run, 'iron-tray') ? 1 : 0);
 
@@ -35,11 +38,10 @@ function shuffle(arr, rng) {
 }
 
 function makeSide(name, hp, deckIds, rng) {
-  const deck = deckIds.map((id) => ({ def: cardById(id), face: 'f' }));
-  shuffle(deck, rng);
   return {
     name, hp, maxHp: hp, shield: 0, venom: 0, thorns: 0, energy: 3,
-    hand: [], deck, discard: [], tray: [],
+    hand: [], tray: [], discard: [],
+    deck: shuffle(deckIds.map((id) => ({ def: cardById(id), face: 'f' })), rng),
   };
 }
 
@@ -48,7 +50,7 @@ export function newRun(seed) {
     seed, rng: mulberry32(seed), screen: 'title', rivalIdx: 0,
     collection: [...STARTER_DECK], playerHp: 40, playerMaxHp: 40,
     duel: null, draft: [], relicOffer: [], relics: [], stamps: 0,
-    wins: 0, log: [], selected: 0,
+    wins: 0, log: [], selected: 0, previewOn: false, muted: false,
   };
 }
 
@@ -72,12 +74,6 @@ export function startDuel(run) {
   return run.duel;
 }
 
-function drawTo(run, side, target) {
-  while (side.hand.length < Math.min(target, HAND_MAX)) {
-    if (!drawOne(run, side)) break;
-  }
-}
-
 function drawOne(run, side) {
   if (side.hand.length >= HAND_MAX) return false;
   if (side.deck.length === 0) {
@@ -89,15 +85,18 @@ function drawOne(run, side) {
   return true;
 }
 
+function drawTo(run, side, target) {
+  while (side.hand.length < Math.min(target, HAND_MAX) && drawOne(run, side)) { /* fill */ }
+}
+
 export const faceEffect = (inst) => (inst.face === 'f' ? inst.def.front : inst.def.back);
 export const otherEffect = (inst) => (inst.face === 'f' ? inst.def.back : inst.def.front);
 
 function hurt(run, target, amt, source) {
-  const blocked = Math.min(target.shield, amt);
-  target.shield -= blocked;
-  const through = amt - blocked;
+  const through = amt - Math.min(target.shield, amt);
+  target.shield -= amt - through;
   target.hp -= through;
-  if (through > 0 && target.thorns > 0 && source && source.hp > 0) {
+  if (through > 0 && target.thorns > 0 && source?.hp > 0) {
     source.hp -= target.thorns;
     run.log.push(`✦ Thorns sting ${source.name} for ${target.thorns}.`);
   }
@@ -121,7 +120,7 @@ function resolveEffect(run, actor, foe, eff, bonus) {
     case 'thorns': actor.thorns += amt; return `✦ ${actor.name} grows ${amt} thorns.`;
     case 'draw': {
       let drew = 0;
-      for (let i = 0; i < amt; i++) if (drawOne(run, actor)) drew++;
+      while (drew < amt && drawOne(run, actor)) drew++;
       return `✉ ${actor.name} draws ${drew}.`;
     }
     case 'energy': actor.energy += amt; return `⚡ ${actor.name} gains ${amt} energy.`;
@@ -129,7 +128,7 @@ function resolveEffect(run, actor, foe, eff, bonus) {
   }
 }
 
-// Relic-boosted copy of the effect a player card resolves with.
+// Relics quietly strengthen some of the player's effects.
 function boostedEffect(run, sideKey, inst) {
   const eff = { ...faceEffect(inst) };
   if (sideKey !== 'player') return eff;
@@ -138,9 +137,7 @@ function boostedEffect(run, sideKey, inst) {
   return eff;
 }
 
-// Play hand[index] for `sideKey`. The played card flips into the foe's return
-// tray showing its other face — unless SEALED. A card flipping back to the
-// PLAYER stamps a route seal: 3 seals draft a relic between rivals.
+// Play hand[index] for a side. Returns what happened, for sound + animation.
 export function playCard(run, sideKey, index) {
   const duel = run.duel;
   const actor = duel[sideKey];
@@ -153,10 +150,11 @@ export function playCard(run, sideKey, index) {
   actor.energy -= inst.def.cost;
   actor.hand.splice(index, 1);
 
-  if (duel.chainSuit === inst.def.suit) duel.chain += 1;
-  else { duel.chainSuit = inst.def.suit; duel.chain = 1; }
+  // Route chain: repeating a suit adds damage per link.
+  duel.chain = duel.chainSuit === inst.def.suit ? duel.chain + 1 : 1;
+  duel.chainSuit = inst.def.suit;
   const perLink = sideKey === 'player' && hasRelic(run, 'route-atlas') ? 3 : 2;
-  const bonus = Math.max(0, duel.chain - 1) * perLink;
+  const bonus = (duel.chain - 1) * perLink;
 
   const eff = boostedEffect(run, sideKey, inst);
   const line = resolveEffect(run, actor, foe, eff, bonus);
@@ -173,7 +171,7 @@ export function playCard(run, sideKey, index) {
     if (foe.tray.length >= trayMax(run, foeKey)) {
       const dropped = foe.tray.shift();
       foe.discard.push(dropped);
-      run.log.push(`🗑 ${foe.name}'s return tray overflows — ${dropped.def.name} is discarded.`);
+      run.log.push(`🗑 ${foe.name}'s return tray overflows — ${dropped.def.name} discarded.`);
     }
     foe.tray.push(inst);
     returned = true;
@@ -182,8 +180,8 @@ export function playCard(run, sideKey, index) {
       run.stamps += 1;
       stamped = true;
       run.log.push(run.stamps >= STAMPS_PER_RELIC
-        ? `⬤ RETURN STAMP ${run.stamps} — relic draft unlocked between rivals!`
-        : `⬤ RETURN STAMP ${run.stamps}/${STAMPS_PER_RELIC} — ${STAMPS_PER_RELIC - run.stamps} more for a relic.`);
+        ? '⬤ Return stamp — relic draft unlocked between rivals!'
+        : `⬤ Return stamp ${run.stamps}/${STAMPS_PER_RELIC}.`);
     }
   }
   checkOver(run);
@@ -208,29 +206,28 @@ function beginTurn(run, side) {
   while (side.tray.length > 0) {
     const inst = side.tray.shift();
     if (side.hand.length < HAND_MAX) side.hand.push(inst);
-    else { side.discard.push(inst); run.log.push(`🗑 ${side.name}'s hand is full — ${inst.def.name} discarded.`); }
+    else side.discard.push(inst);
   }
   drawTo(run, side, 5);
 }
 
+// The rival AI is deliberately readable: best face-up card it can afford,
+// lethal first, healing only when hurt. Its pick is shown as intent.
 export function scoreForEnemy(run, inst) {
   const { enemy, player } = run.duel;
   const eff = faceEffect(inst);
-  let score = eff.amt;
+  let score = eff.amt - inst.def.cost + (inst.def.seal ? 2 : 0);
   if (eff.kind === 'dmg' && eff.amt >= player.hp + player.shield) score += 100;
   if (eff.kind === 'heal' && enemy.hp > enemy.maxHp * 0.7) score -= 6;
   if (eff.kind === 'shield' && enemy.hp < enemy.maxHp * 0.4) score += 4;
-  if (inst.def.seal) score += 2;
-  score -= inst.def.cost;
   return score;
 }
 
 export function chooseIntent(run) {
-  const duel = run.duel;
-  const affordable = duel.enemy.hand.filter((i) => i.def.cost <= 3);
+  const affordable = run.duel.enemy.hand.filter((i) => i.def.cost <= 3);
   affordable.sort((a, b) => scoreForEnemy(run, b) - scoreForEnemy(run, a));
-  duel.intent = affordable[0] || null;
-  return duel.intent;
+  run.duel.intent = affordable[0] || null;
+  return run.duel.intent;
 }
 
 export function enemyStep(run) {
@@ -243,8 +240,7 @@ export function enemyStep(run) {
     const s = scoreForEnemy(run, inst);
     if (s > bestScore) { bestScore = s; best = i; }
   });
-  if (best === -1) return null;
-  return playCard(run, 'enemy', best);
+  return best === -1 ? null : playCard(run, 'enemy', best);
 }
 
 export function endPlayerTurn(run) {
@@ -268,7 +264,7 @@ export function endEnemyTurn(run) {
   return duel.over;
 }
 
-// Between rivals: 3+ banked return stamps draft a ROUTE RELIC first…
+// Between rivals: banked stamps draft a relic first, then a card + heal.
 export function makeRelicDraft(run) {
   run.relicOffer = offerRelics(run, shuffle);
   if (run.stamps < STAMPS_PER_RELIC || run.relicOffer.length === 0) return false;
@@ -286,7 +282,6 @@ export function takeRelic(run, index) {
   return picked;
 }
 
-// …then the usual 1-of-3 card draft and heal.
 export function makeDraft(run) {
   run.draft = shuffle([...CARDS], run.rng).slice(0, 3);
   run.screen = 'draft';

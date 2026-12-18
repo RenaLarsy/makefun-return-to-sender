@@ -9,17 +9,16 @@ your effect; its dark return face is what it does for *them*. Play the
 ⚔11 Heavy Parcel and Mabel gets an ⚔8 back — unless her 3-slot return tray
 overflows, or you play a 🔏 seal card that never returns.
 
-- **⬤ RETURN STAMPS + route relics** — every card that flips *back to you*
-  stamps a big route seal on the table. Bank **3 seals** and, between rivals,
-  draft **1 of 3 route relics** (📯 Brass Posthorn, 🗺 Route Atlas, 🗄 Iron
-  Return Tray, ✉ Padded Envelope, 👑 Wax Crown, 🖋 Venom Inkwell) that bend
-  the rules for the rest of the run. Feeding your rival is how you build.
 - **Live intent preview** — hover or ←/→-select a card and the banner answers
-  before you commit: *YOU PLAY ⚔11 ➜ Mabel GETS ⚔8 · intent becomes …*,
+  before you commit: *YOU PLAY ⚔11 ➜ Mabel gets ⚔8 · next intent …*,
   recomputed with your card in their tray. Their next play is always face-up.
+- **Return stamps + route relics** — every card that flips *back to you*
+  stamps a seal (⬤⬤○ on the table). Bank **3 seals** and, between rivals,
+  draft **1 of 3 relics** (📯 Brass Posthorn, 🗺 Route Atlas, 🗄 Iron Return
+  Tray, ✉ Padded Envelope, 👑 Wax Crown, 🖋 Venom Inkwell).
 - **3-rival ladder** — Mabel, Postmaster Venn, The Undeliverable; relic draft,
   1-of-3 card draft and heal ❤8 between duels; win and loss screens with the
-  stamped ladder, final HP, seals and relics.
+  stamped ladder and final HP.
 - **Route chains** — same suit back-to-back (● Stamp ▲ Parcel ■ Route
   ◆ Express, colour *and* shape) adds +2 damage per link.
 - **24 two-faced cards** — damage, shield, heal, venom, thorns, draw,
@@ -34,9 +33,10 @@ node serve.ts          # play at http://localhost:8080
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # build the dossier
 ```
 
-Static files under `game/` (`index.html`, `style.css`, `src/cards.js`,
-`src/engine.js`, `src/return-stamps-relics.js`, `src/live-intent-preview.js`,
-`src/render.js`, `src/audio.js`, `src/main.js`); screenshot poses via
-`?shot=table|title|relic|win|lose`.
+Static files under `game/`: `index.html`, `style.css`, and `src/` split by
+job — `cards.js` (deck + rivals), `engine.js` (duel rules),
+`return-stamps-relics.js` (seals + relics), `live-intent-preview.js`
+(hover preview), `render.js` (screens), `audio.js` (sounds), `main.js`
+(input + screenshot poses `?shot=table|title|win|lose`).
 
 MIT licensed.

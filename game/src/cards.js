@@ -1,28 +1,24 @@
-// cards.js — the 24 two-faced postal cards, the four shape+colour suits, and
-// the three rivals. Every card has a bright FRONT (the effect for whoever
-// plays it face-up) and a dark RETURN face (what it does for the other side
-// once it flips into their hand). A SEAL card never returns.
+// cards.js — the deck and the rivals.
+// Every card is two-faced: the bright FRONT is the effect for whoever plays
+// it, the dark RETURN face is what it does for the other side after it flips
+// into their hand. SEAL cards are the exception — they never return.
+// Suits differ by colour AND shape, so they read at any size.
 
 export const SUITS = {
-  stamp:   { name: 'STAMP',   shape: '●', color: '#e63b2e', soft: '#ffe3de' },
-  parcel:  { name: 'PARCEL',  shape: '▲', color: '#e8890c', soft: '#ffedd2' },
-  route:   { name: 'ROUTE',   shape: '■', color: '#0e9594', soft: '#d7f2f1' },
-  express: { name: 'EXPRESS', shape: '◆', color: '#7b3fe4', soft: '#eadfff' },
+  stamp:   { name: 'STAMP',   shape: '●', color: '#d92b1f', soft: '#ffe0da' },
+  parcel:  { name: 'PARCEL',  shape: '▲', color: '#dd7a06', soft: '#ffedd2' },
+  route:   { name: 'ROUTE',   shape: '■', color: '#0b8584', soft: '#d3f0ef' },
+  express: { name: 'EXPRESS', shape: '◆', color: '#7030d6', soft: '#e9dcff' },
 };
 
-export const EFFECT_ICONS = {
-  dmg: '⚔', shield: '🛡', heal: '✚', venom: '☠', thorns: '✦', draw: '✉', energy: '⚡',
-};
+const ICONS = { dmg: '⚔', shield: '🛡', heal: '✚', venom: '☠', thorns: '✦', draw: '✉', energy: '⚡' };
+const WORDS = { dmg: 'damage', shield: 'shield', heal: 'heal', venom: 'venom', thorns: 'thorns', draw: 'draw', energy: 'energy' };
 
-export function effectText(eff) {
-  const word = {
-    dmg: 'damage', shield: 'shield', heal: 'heal', venom: 'venom',
-    thorns: 'thorns', draw: 'draw', energy: 'energy',
-  }[eff.kind];
-  return `${EFFECT_ICONS[eff.kind]} ${eff.amt} ${word}`;
-}
+export const effectIcon = (eff) => ICONS[eff.kind];
+export const effectWord = (eff) => WORDS[eff.kind];
+export const effectText = (eff) => `${ICONS[eff.kind]} ${eff.amt} ${WORDS[eff.kind]}`;
 
-// id, name, suit, cost, front [kind, amt], back [kind, amt], seal?
+// id, name, suit, energy cost, front [kind, amount], return [kind, amount], seal?
 const RAW = [
   ['heavy-parcel', 'Heavy Parcel', 'parcel', 2, ['dmg', 11], ['dmg', 8]],
   ['first-class', 'First Class', 'express', 2, ['dmg', 9], ['draw', 2]],
@@ -64,21 +60,22 @@ export const STARTER_DECK = [
   'care-package', 'barbed-wire',
 ];
 
+// The ladder: three postal rivals, each with a face-up deck and a taunt.
 export const RIVALS = [
   {
-    name: 'Mabel', title: 'Sorting-Office Menace', hp: 34, face: '👵', color: '#e63b2e',
+    name: 'Mabel', title: 'Sorting-Office Menace', hp: 34, face: '👵', color: '#d92b1f',
     taunt: '“Wrong address, dear.”',
     deck: ['rubber-stamp', 'fragile', 'bubble-wrap', 'second-class', 'redirection',
       'night-route', 'signed-for', 'care-package', 'heavy-parcel', 'express-lane'],
   },
   {
-    name: 'Postmaster Venn', title: 'Keeper of the Undelivered', hp: 46, face: '🧔', color: '#0e9594',
+    name: 'Postmaster Venn', title: 'Keeper of the Undelivered', hp: 46, face: '🧔', color: '#0b8584',
     taunt: '“Everything returns to me.”',
     deck: ['poison-pen', 'dead-letter', 'insured', 'sorting-spree', 'airmail',
       'barbed-wire', 'heavy-parcel', 'overnight', 'signed-for', 'first-class', 'fragile'],
   },
   {
-    name: 'The Undeliverable', title: 'No Address. No Mercy.', hp: 58, face: '👻', color: '#7b3fe4',
+    name: 'The Undeliverable', title: 'No Address. No Mercy.', hp: 58, face: '👻', color: '#7030d6',
     taunt: '“Return… to… sender…”',
     deck: ['crate-drop', 'postage-due', 'airmail', 'dead-letter', 'wax-seal',
       'sealed-verdict', 'final-notice', 'heavy-parcel', 'poison-pen', 'insured', 'first-class'],
