@@ -1,221 +1,191 @@
-// render.js — draws every screen as DOM: title, the sorting-table duel,
-// the draft, and the win / loss letters. Cards are big, suits are shape +
-// colour, and the return strip on every card is impossible to miss.
+// render.js — draws every screen as DOM: title, the duel table (hands, HP bars,
+// intent banner, return trays, route-chain meter), the draft, and win/loss.
 
-import { SUITS, byId, fxLine, fxWords } from "./cards.js";
-import { RIVALS, foeIntent, lendWarning } from "./state.js";
+import { RIVALS, SUITS, cardById, effectText } from './cards.js';
+import { faceEffect, otherEffect } from './engine.js';
 
-const esc = s => String(s).replace(/[&<>"]/g, c =>
-  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]
+));
 
-function hpBar(hp, max, cls) {
-  const pct = Math.max(0, Math.min(100, (hp / max) * 100));
-  return `<div class="hpbar ${cls}"><div class="hpfill" style="width:${pct}%"></div>
-    <span>♥ ${Math.max(0, hp)} / ${max}</span></div>`;
-}
-
-function statusPills(who) {
-  const pills = [];
-  if (who.block)  pills.push(`<span class="pill block">🛡 ${who.block} block</span>`);
-  if (who.venom)  pills.push(`<span class="pill venom">☠ venom ${who.venom}</span>`);
-  if (who.thorns) pills.push(`<span class="pill thorns">✿ thorns ${who.thorns}</span>`);
-  return pills.join(" ");
-}
-
-// One full-size card. `face` decides which effect is "live" (big) and which
-// is the return strip (small, dark) — the flip is the game, so it is loud.
-export function cardHtml(cardInst, opts = {}) {
-  const card = cardInst.card ?? byId[cardInst.id];
-  const suit = SUITS[card.suit];
-  const live = cardInst.face === "back" ? card.back : card.front;
-  const other = cardInst.face === "back" ? card.front : card.back;
-  const warn = opts.warn ? lendWarning(cardInst) : "";
-  const classes = ["card", opts.mini ? "mini" : "", opts.playable ? "playable" : "",
-                   opts.dim ? "dim" : "", cardInst.face === "back" ? "flipped" : ""].join(" ");
-  return `<article class="${classes}" style="--suit:${suit.color};--soft:${suit.soft}"
-      ${opts.action ? `data-action="${opts.action}" data-uid="${cardInst.uid}"` : ""}
-      title="${esc(card.flavor)}">
-    <header><span class="cost">${card.cost}✦</span>
-      <span class="suitname">${suit.glyph} ${suit.name}</span>
-      ${opts.key ? `<span class="key">${opts.key}</span>` : ""}</header>
-    <div class="glyph">${suit.glyph}</div>
-    <h3>${esc(card.name)}</h3>
-    <p class="fx">${fxWords(live)}</p>
-    ${cardInst.face === "back" ? `<p class="returned">↩ RETURNED — playing its back</p>` : ""}
-    <footer class="returnstrip">↩ returns as&nbsp;<b>${fxLine(other)}</b></footer>
-    ${warn ? `<p class="warn">${warn}</p>` : ""}
-  </article>`;
-}
-
-function trayHtml(title, incoming, cls) {
-  const slots = [0, 1, 2].map(i => incoming[i]
-    ? `<div class="traycard">${cardHtml(incoming[i], { mini: true })}</div>`
-    : `<div class="trayempty">empty<br>slot</div>`).join("");
-  return `<section class="tray ${cls}"><h4>${title}</h4><div class="trayslots">${slots}</div></section>`;
-}
-
-function ladderHtml(run) {
-  return `<div class="ladder">${RIVALS.map((r, i) => `
-    <span class="rung ${i < run.rivalIdx || run.screen === "won" ? "done" : i === run.rivalIdx ? "now" : ""}">
-      ${r.face} ${esc(r.name.split(" ").slice(-1)[0])} ♥${r.hp}</span>`).join('<span class="arrow">➜</span>')}
+// One card. Bright face = effect for the holder; dark strip = what the other
+// side gets when it flips to them. A dark card is a returned card.
+export function cardHtml(inst, opts = {}) {
+  const { def } = inst;
+  const suit = SUITS[def.suit];
+  const eff = faceEffect(inst);
+  const other = otherEffect(inst);
+  const dark = inst.face === 'b';
+  const cls = ['card', dark ? 'card-dark' : '', opts.small ? 'card-small' : '',
+    opts.playable ? 'card-playable' : '', opts.dim ? 'card-dim' : '', opts.hero ? 'card-hero' : '']
+    .filter(Boolean).join(' ');
+  const stripLabel = def.seal
+    ? '🔏 SEALED · NO RETURN'
+    : `↩ THEY GET&nbsp; <b>${esc(effectText(other).split(' ').slice(0, 2).join(''))}</b>`;
+  return `
+  <div class="${cls}" style="--suit:${suit.color};--soft:${suit.soft}"
+       ${opts.index !== undefined ? `data-play="${opts.index}" role="button" tabindex="0"` : ''}>
+    <div class="card-top">
+      <span class="cost" title="energy cost">${def.cost}</span>
+      <span class="suit">${suit.shape} ${suit.name}</span>
+      ${opts.key ? `<span class="keyhint">${opts.key}</span>` : ''}
+    </div>
+    <div class="card-name">${esc(def.name)}</div>
+    <div class="card-effect"><span class="eff-icon">${esc(effectText(eff).split(' ')[0])}</span><span class="eff-num">${eff.amt}</span></div>
+    <div class="card-word">${esc(effectText(eff).split(' ').slice(2).join(' '))}${dark ? ' · returned!' : ''}</div>
+    <div class="return-strip">${stripLabel}</div>
   </div>`;
 }
 
-export function titleHtml(run) {
-  const example = { id: "haymaker", face: "front", uid: 0, card: byId.haymaker };
-  const exampleBack = { id: "haymaker", face: "back", uid: 0, card: byId.haymaker };
-  return `<main class="screen title">
-    <div class="airmail"></div>
-    <section class="titleleft">
-      <p class="kicker">✉ A BOOMERANG CARD DUEL ✉</p>
-      <h1>RETURN<br>TO SENDER</h1>
-      <p class="tagline">Every card you play <b>flips over</b> and lands in your
-      opponent's hand. Your strongest attack is the weapon you just lent them.</p>
-      <ol class="howto">
-        <li><b>1 · PLAY</b> — spend ✦, chain same-suit cards for ROUTE bonuses.</li>
-        <li><b>2 · IT RETURNS ↩</b> — the dark strip is what it does for <i>them</i>.</li>
-        <li><b>3 · READ &amp; COUNTER</b> — their hand and intent are face-up. Seal 🔒 what must never come back.</li>
-      </ol>
-      <div class="titlebtns">
-        <button class="bigbtn" data-action="start">▶ &nbsp;START THE ROUTE&nbsp; <kbd>Enter</kbd></button>
-        <button class="ghostbtn" data-action="daily">📅 Daily seed</button>
-        <button class="ghostbtn" data-action="mute">🔊 Sound</button>
-      </div>
-      <p class="keys">Mouse: click a card · Keys: <kbd>1</kbd>–<kbd>7</kbd> play · <kbd>Space</kbd> end turn · <kbd>M</kbd> mute</p>
-    </section>
-    <section class="titleright">
-      <div class="flipdemo">
-        ${cardHtml(example)}
-        <div class="fliparrow">play it<br><span>↩ FLIPS ↩</span><br>they get…</div>
-        ${cardHtml(exampleBack)}
-      </div>
-      <h2 class="laddertitle">THE ROUTE — 3 RIVALS, draft a card after each win</h2>
-      ${RIVALS.map((r, i) => `<div class="rivalrow" style="--suit:${r.color}">
-        <span class="face">${r.face}</span>
-        <div><b>${i + 1}. ${esc(r.name)}</b> <span class="rivalhp">♥ ${r.hp}</span>
-        <br><small>${esc(r.title)} — ${esc(r.rule)}</small></div></div>`).join("")}
-      <p class="seedline">Seed: <b>${esc(run.seed)}</b> · suits ▲ PEAK ⚔ &nbsp;● BUBBLE 🛡 &nbsp;◆ PRISM ✦ &nbsp;■ CRATE ✚</p>
-    </section>
-  </main>`;
+function hpBar(side, label) {
+  const pct = Math.max(0, Math.min(100, (side.hp / side.maxHp) * 100));
+  const low = pct <= 30 ? ' hp-low' : '';
+  const statuses = [
+    side.shield > 0 ? `🛡 ${side.shield}` : '',
+    side.venom > 0 ? `☠ ${side.venom}` : '',
+    side.thorns > 0 ? `✦ ${side.thorns}` : '',
+  ].filter(Boolean).join(' · ');
+  return `
+  <div class="hpwrap">
+    <div class="hp-label"><b>${esc(label)}</b><span class="hp-num">❤ ${Math.max(0, side.hp)} / ${side.maxHp}</span>${statuses ? `<span class="status">${statuses}</span>` : ''}</div>
+    <div class="hpbar"><div class="hpfill${low}" style="width:${pct}%"></div></div>
+  </div>`;
 }
 
-export function duelHtml(run, ui) {
-  const d = run.duel, intent = foeIntent(run);
-  const t = intent.totals;
-  const intentBits = [
-    t.dmg ? `⚔ ${t.dmg} damage` : "", t.block ? `🛡 ${t.block} block` : "",
-    t.heal ? `✚ ${t.heal} heal` : "", t.venom ? `☠ ${t.venom} venom` : "",
-  ].filter(Boolean).join(" · ") || "holding back…";
-  const chain = d.chainLen >= 2
-    ? `<span class="chainlive">${SUITS[d.chainSuit].glyph} ROUTE CHAIN ×${d.chainLen} — next ${SUITS[d.chainSuit].name} is boosted!</span>`
-    : `<span>Chain same-suit cards (▲▲) for +2/+4 · 3 suits = FULL ROUTE</span>`;
+function trayHtml(side, who) {
+  const slots = [0, 1, 2].map((i) => {
+    const inst = side.tray[i];
+    return inst
+      ? `<div class="tray-slot filled" title="${esc(inst.def.name)}">${esc(effectText(faceEffect(inst)))}</div>`
+      : '<div class="tray-slot">·</div>';
+  }).join('');
+  return `<div class="tray"><span class="tray-label">↩ ${who} return tray</span><div class="tray-slots">${slots}</div></div>`;
+}
 
-  return `<main class="screen duel">
-    <header class="topbar">
-      <span class="logo">✉ RETURN TO SENDER</span>
-      ${ladderHtml(run)}
-      <span class="turn">Duel ${run.rivalIdx + 1}/3 · Turn ${d.turn}</span>
+// The centre-stage hero: a card mid-flip, both faces, who gets what.
+export function heroFlipHtml(def) {
+  const front = { def, face: 'f' };
+  const back = { def, face: 'b' };
+  return `
+  <div class="hero-flip">
+    <div class="hero-side"><div class="hero-caption you">YOU PLAY ${def.front.amt}</div>${cardHtml(front, { hero: true })}</div>
+    <div class="hero-arrow">➜<span>flips into<br>their hand!</span></div>
+    <div class="hero-side"><div class="hero-caption them">THEY GET ${def.back.amt}</div>${cardHtml(back, { hero: true })}</div>
+  </div>`;
+}
+
+export function renderTitle(run, heroDef) {
+  const ladder = RIVALS.map((r, i) => `
+    <div class="rival-chip" style="--rc:${r.color}">
+      <span class="rival-face">${r.face}</span>
+      <span><b>${i + 1}. ${esc(r.name)}</b><br><small>${esc(r.title)} · ❤ ${r.hp}</small></span>
+    </div>`).join('');
+  return `
+  <section class="screen title-screen">
+    <div class="stamp-badge">✉ SORTING OFFICE DUEL ✉</div>
+    <h1 class="game-title">RETURN<br>TO SENDER</h1>
+    <p class="tagline">Every card you play <b>flips into your rival's hand</b> —<br>
+    its bright face hits for you, its dark face arms <b>them</b>.</p>
+    ${heroFlipHtml(heroDef)}
+    <div class="howto">
+      <div>🃏 <b>Play</b> with mouse or keys <b>1–7</b>. Energy ⚡ refills each turn.</div>
+      <div>↩ Played cards land in the <b>return tray</b> (3 slots — overflow is discarded!).</div>
+      <div>●▲■◆ Chain the same <b>suit</b> for +2 damage per link. 🔏 <b>Seal</b> cards never return.</div>
+      <div>👀 Your rival's next card is <b>face-up</b> — read it, counter it. <b>Space</b> ends turn, <b>M</b> mutes.</div>
+    </div>
+    <div class="ladder">${ladder}</div>
+    <button class="big-btn" data-action="start">▶ START DUEL — beat all 3 rivals</button>
+    <div class="seed-line">seed ${run.seed} · draft a new card + heal ❤8 after each win</div>
+  </section>`;
+}
+
+export function renderDuel(run) {
+  const duel = run.duel;
+  const { player, enemy, rival } = duel;
+  const enemyHand = enemy.hand.map((inst) => cardHtml(inst, { small: true })).join('');
+  const intent = duel.intent
+    ? `<div class="intent">👀 ${esc(rival.name)} will play <b>${esc(effectText(faceEffect(duel.intent)))}</b> — ${esc(duel.intent.def.name)}</div>`
+    : '<div class="intent">👀 No intent — they are out of plays.</div>';
+  const chainPips = [1, 2, 3, 4].map((n) =>
+    `<span class="pip${duel.chain >= n ? ' pip-on' : ''}"></span>`).join('');
+  const chainSuit = duel.chainSuit ? SUITS[duel.chainSuit] : null;
+  const last = duel.lastPlayed;
+  const centre = duel.showHero
+    ? heroFlipHtml(cardById('heavy-parcel'))
+    : last
+    ? `<div class="last-played"><div class="hero-caption ${last.by === 'player' ? 'you' : 'them'}">${last.by === 'player' ? 'YOU PLAYED' : `${esc(rival.name.toUpperCase())} PLAYED`}${last.bonus ? ` · CHAIN +${last.bonus}` : ''}</div>${cardHtml({ def: last.def, face: last.face }, { hero: true })}</div>`
+    : `<div class="centre-hint">Play a card —<br>then watch it<br><b>come back.</b> ↩</div>`;
+  const hand = player.hand.map((inst, i) => cardHtml(inst, {
+    index: i, key: i + 1,
+    playable: duel.phase === 'player' && inst.def.cost <= player.energy,
+    dim: duel.phase !== 'player' || inst.def.cost > player.energy,
+  })).join('');
+  const energy = [0, 1, 2, 3, 4].map((n) =>
+    `<span class="energy-pip${player.energy > n ? ' on' : ''}">⚡</span>`).join('');
+  const log = run.log.slice(-3).map((l) => `<div>${esc(l)}</div>`).join('');
+  return `
+  <section class="screen duel-screen">
+    <header class="duel-head">
+      <div class="duel-title">RETURN TO SENDER</div>
+      <div class="duel-meta">Rival ${run.rivalIdx + 1}/3 · Turn ${duel.turn} · seed ${run.seed}</div>
+      <button class="mini-btn" data-action="mute">${run.muted ? '🔇 M' : '🔊 M'}</button>
     </header>
-
-    <section class="foerow">
-      <div class="portrait foe" style="--suit:${d.rival.color}">
-        <div class="bigface">${d.rival.face}</div>
-        <div class="pname">${esc(d.rival.name)}</div>
-        ${hpBar(d.foe.hp, d.foe.maxHp, "foe")}
-        <div class="pills">${statusPills(d.foe)}</div>
+    <div class="enemy-row">
+      <div class="portrait" style="--rc:${rival.color}"><span class="portrait-face">${rival.face}</span>
+        <span class="portrait-name">${esc(rival.name)}</span><small>${esc(rival.title)}</small></div>
+      <div class="enemy-main">
+        ${hpBar(enemy, rival.name)}
+        <div class="enemy-hand">${enemyHand || '<div class="empty-hand">hand empty</div>'}</div>
       </div>
-      <div class="foehandwrap">
-        <div class="intent">👁 INTENT — ${esc(d.rival.name.split(" ")[0])} will play: <b>${intentBits}</b>
-          <small>(their hand is face-up: counter it, or seal your best returns)</small></div>
-        <div class="foehand">${d.foe.hand.map(c =>
-          cardHtml(c, { mini: true, dim: !intent.chosen.includes(c) })).join("") ||
-          '<p class="emptyhand">— empty hand —</p>'}</div>
+      ${trayHtml(enemy, 'their')}
+    </div>
+    ${intent}
+    <div class="centre-row">
+      <div class="chain-box">
+        <div class="chain-label">ROUTE CHAIN ${chainSuit ? `<span style="color:${chainSuit.color}">${chainSuit.shape} ${chainSuit.name}</span>` : ''}</div>
+        <div class="chain-pips">${chainPips}</div>
+        <div class="chain-note">same suit again = +2 ⚔</div>
+        <div class="log">${log}</div>
       </div>
-      <div class="piles">🂠 deck ${d.foe.drawPile.length}<br>♻ discard ${d.foe.discard.length}</div>
-    </section>
-
-    <section class="midrow">
-      ${trayHtml("↩ RETURNING TO THEM — your played cards, flipped", d.foe.incoming, "tothem")}
-      <div class="routebox">
-        <div class="suitroute">${Object.entries(SUITS).map(([key, s]) =>
-          `<span class="stampdot ${d.suitsThisTurn.has(key) ? "lit" : ""}" style="--suit:${s.color}"
-             title="${s.name}">${s.glyph}</span>`).join('<span class="routedash">┄</span>')}
-          <small>${d.fullRouteDone ? "FULL ROUTE claimed ✦" : "light 3 suits = FULL ROUTE"}</small></div>
-        <div class="routeline">${chain}</div>
-        <div class="log">${run.log.slice(0, 4).map(l => `<p>${esc(l)}</p>`).join("")}</div>
-        ${ui.floats.map(f => `<div class="float ${f.kind}">${esc(f.text)}</div>`).join("")}
+      ${centre}
+      <div class="centre-side">
+        ${trayHtml(player, 'your')}
+        <div class="deck-counts">✉ deck ${player.deck.length} · 🗑 ${player.discard.length}<br>their deck ${enemy.deck.length} · 🗑 ${enemy.discard.length}</div>
       </div>
-      ${trayHtml("↩ RETURNING TO YOU — theirs, flipped", d.you.incoming, "toyou")}
-    </section>
-
-    <section class="yourow">
-      <div class="portrait you">
-        <div class="bigface">📮</div>
-        <div class="pname">YOU — POSTMASTER</div>
-        ${hpBar(d.you.hp, d.you.maxHp, "you")}
-        <div class="pills">${statusPills(d.you)}</div>
-        <div class="energy" title="Energy">${"✦".repeat(d.energy)}<span class="spent">${"✦".repeat(Math.max(0, 3 - d.energy))}</span>
-          <small>${d.energy} energy</small></div>
-        <div class="piles">🂠 deck ${d.you.drawPile.length} · ♻ ${d.you.discard.length}</div>
-      </div>
-      <div class="yourhand">
-        ${d.you.hand.map((c, i) => cardHtml(c, {
-          action: "play", key: i + 1, warn: true,
-          playable: c.card.cost <= d.energy && d.phase === "player",
-          dim: c.card.cost > d.energy,
-        })).join("") || '<p class="emptyhand">No cards — end the turn.</p>'}
-      </div>
-      <button class="endturn" data-action="end" ${d.phase !== "player" ? "disabled" : ""}>
-        END TURN ➜<small>Space · they play the intent above</small></button>
-    </section>
-  </main>`;
+    </div>
+    <div class="player-row">
+      ${hpBar(player, 'You — the last honest postie')}
+      <div class="energy-box"><span class="energy-label">ENERGY</span>${energy}</div>
+      <button class="end-btn" data-action="end" ${duel.phase !== 'player' ? 'disabled' : ''}>END TURN ⏎<small>Space</small></button>
+    </div>
+    <div class="hand">${hand || '<div class="empty-hand">No cards — end your turn.</div>'}</div>
+  </section>`;
 }
 
-export function draftHtml(run) {
-  const beaten = RIVALS[run.rivalIdx], next = RIVALS[run.rivalIdx + 1];
-  return `<main class="screen draft">
-    <div class="airmail"></div>
-    <h1 class="drafttitle">📬 ${esc(beaten.name)} — DELIVERED!</h1>
-    <p class="tagline">You healed <b>✚ 12</b> (now ♥ ${run.player.hp}/${run.player.maxHp}).
-    Draft <b>one</b> card into your deck before facing <b>${next.face} ${esc(next.name)}</b> ♥ ${next.hp} — ${esc(next.rule)}</p>
-    <div class="draftcards">${run.draft.map((id, i) =>
-      cardHtml({ id, face: "front", uid: i, card: byId[id] },
-               { action: "draft", key: i + 1, playable: true })).join("")}</div>
-    <p class="keys">Click a card or press <kbd>1</kbd>–<kbd>3</kbd> · remember: its dark strip is what your next rival gets.</p>
-    ${ladderHtml(run)}
-  </main>`;
+export function renderDraft(run) {
+  const choices = run.draft.map((def, i) =>
+    `<div class="draft-choice" data-draft="${i}" role="button" tabindex="0">${cardHtml({ def, face: 'f' }, { hero: true })}</div>`).join('');
+  return `
+  <section class="screen draft-screen">
+    <h1 class="screen-title win-title">✉ DELIVERED!</h1>
+    <p class="tagline">${esc(run.duel.rival.name)} is stamped, sorted and sent home.<br>
+    You heal ❤8 — now <b>draft 1 card</b> for the next rival. Mind its dark face…</p>
+    <div class="draft-row">${choices}</div>
+    <div class="seed-line">keys 1–3 or click · next: ${esc(RIVALS[run.rivalIdx + 1]?.name ?? '—')}</div>
+  </section>`;
 }
 
-export function endHtml(run, won) {
-  const stamps = won ? "★ DELIVERED ★" : "✘ UNDELIVERABLE ✘";
-  return `<main class="screen end ${won ? "won" : "lost"}">
-    <div class="airmail"></div>
-    <div class="stamp">${stamps}</div>
-    <h1>${won ? "🏆 ROUTE COMPLETE!" : "💀 RETURNED TO SENDER"}</h1>
+export function renderEnd(run, won) {
+  const rival = run.duel.rival;
+  return `
+  <section class="screen end-screen ${won ? 'end-win' : 'end-lose'}">
+    <div class="stamp-badge">${won ? '🏆 ALL RIVALS DELIVERED' : '📭 UNDELIVERABLE'}</div>
+    <h1 class="screen-title ${won ? 'win-title' : 'lose-title'}">${won ? 'RETURNED<br>WITH HONOURS!' : 'RETURN TO<br>SENDER…'}</h1>
     <p class="tagline">${won
-      ? "The Night Postmaster stamps your final letter himself. Every card came back — and you were ready for all of them."
-      : `${esc(RIVALS[run.rivalIdx].name)} keeps your letters. The trick was never the front of the card — it was the back.`}</p>
-    <div class="stats">
-      <div><b>${run.wins} / 3</b><span>rivals beaten</span></div>
-      <div><b>${run.turns}</b><span>turns</span></div>
-      <div><b>${run.cardsPlayed}</b><span>cards played</span></div>
-      <div><b>${run.biggestHit}</b><span>biggest hit ⚔</span></div>
-      <div><b>${run.player.deckIds.length}</b><span>deck size</span></div>
-      <div><b>${esc(run.seed)}</b><span>seed</span></div>
-    </div>
-    ${ladderHtml(run)}
-    <div class="titlebtns">
-      <button class="bigbtn" data-action="restart">↻ &nbsp;${won ? "RUN IT AGAIN" : "TRY THE ROUTE AGAIN"}&nbsp; <kbd>Enter</kbd></button>
-      <button class="ghostbtn" data-action="daily">📅 Daily seed</button>
-    </div>
-    <p class="keys">Tip: play your ⚔ Haymaker only when their tray is full, or seal it with 🔒 Wax Seal.</p>
-  </main>`;
-}
-
-export function render(root, run, ui) {
-  root.innerHTML =
-    run.screen === "title" ? titleHtml(run) :
-    run.screen === "duel" ? duelHtml(run, ui) :
-    run.screen === "draft" ? draftHtml(run) :
-    endHtml(run, run.screen === "won");
+      ? `Mabel, Postmaster Venn and The Undeliverable — all stamped and sent home.<br>The sorting office is yours. ❤ ${Math.max(0, run.duel.player.hp)} left.`
+      : `${esc(rival.name)} flips your last card back at you. ${esc(rival.taunt)}<br>You reached rival ${run.rivalIdx + 1} of 3.`}</p>
+    ${heroFlipHtml(run.duel.lastPlayed?.def ?? run.draft[0] ?? { name: 'Heavy Parcel', suit: 'parcel', cost: 2, seal: false, front: { kind: 'dmg', amt: 11 }, back: { kind: 'dmg', amt: 8 } })}
+    <button class="big-btn" data-action="restart">↩ PLAY AGAIN — new seed</button>
+    <div class="seed-line">seed ${run.seed} · wins ${run.wins} · deck ${run.collection.length} cards</div>
+  </section>`;
 }
