@@ -1,7 +1,7 @@
-// cards.js — the 24 two-faced postal cards, the four suits, and the three rivals.
-// Every card has a bright FRONT (the effect for whoever plays it face-up) and a dark
-// RETURN face (what it does for the other side once it flips into their hand).
-// A SEAL card never returns: it is discarded after it is played.
+// cards.js — the 24 two-faced postal cards, the four shape+colour suits, and
+// the three rivals. Every card has a bright FRONT (the effect for whoever
+// plays it face-up) and a dark RETURN face (what it does for the other side
+// once it flips into their hand). A SEAL card never returns.
 
 export const SUITS = {
   stamp:   { name: 'STAMP',   shape: '●', color: '#e63b2e', soft: '#ffe3de' },
@@ -15,12 +15,11 @@ export const EFFECT_ICONS = {
 };
 
 export function effectText(eff) {
-  const icon = EFFECT_ICONS[eff.kind];
   const word = {
     dmg: 'damage', shield: 'shield', heal: 'heal', venom: 'venom',
     thorns: 'thorns', draw: 'draw', energy: 'energy',
   }[eff.kind];
-  return `${icon} ${eff.amt} ${word}`;
+  return `${EFFECT_ICONS[eff.kind]} ${eff.amt} ${word}`;
 }
 
 // id, name, suit, cost, front [kind, amt], back [kind, amt], seal?
@@ -59,7 +58,6 @@ export const CARDS = RAW.map(([id, name, suit, cost, front, back, seal]) => ({
 
 export const cardById = (id) => CARDS.find((c) => c.id === id);
 
-// The player's starting deck: strong fronts, tempting-but-weaker returns.
 export const STARTER_DECK = [
   'heavy-parcel', 'rubber-stamp', 'fragile', 'bubble-wrap', 'night-route',
   'express-lane', 'redirection', 'second-class', 'signed-for', 'poison-pen',
